@@ -103,7 +103,7 @@ export const SHORTCUT_ACTION_META: Record<ShortcutAction, ShortcutActionMeta> = 
 };
 
 export interface ShortcutGroup {
-  id: string;
+  id: 'file' | 'edit' | 'view' | 'general';
   labelKey: MessageKey;
   actions: readonly ShortcutAction[];
 }

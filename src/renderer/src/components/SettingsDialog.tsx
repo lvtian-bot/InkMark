@@ -43,6 +43,12 @@ import {
   type EditorShortcutAction,
   type EditorShortcutConflictWith,
 } from '../../../shared/shortcuts';
+import {
+  FIXED_SHORTCUT_GROUPS,
+  findFixedShortcutConflicts,
+  fixedShortcutKeys,
+} from '../../../shared/fixed-shortcuts';
+import type { MessageKey } from '../../../shared/i18n';
 import { comboFromKeyboardEvent } from '../shortcut-recorder';
 import '../styles/settings-dialog.css';
 
@@ -51,6 +57,43 @@ interface SettingsDialogProps {
 }
 
 type SettingsSection = 'general' | 'appearance' | 'font' | 'editor' | 'shortcuts';
+
+const FIXED_ONLY_SHORTCUT_GROUPS = [
+  { id: 'table', labelKey: 'settings.shortcuts.groupTable' },
+  { id: 'source', labelKey: 'settings.shortcuts.groupSource' },
+  { id: 'text', labelKey: 'settings.shortcuts.groupText' },
+] as const satisfies readonly { id: keyof typeof FIXED_SHORTCUT_GROUPS; labelKey: MessageKey }[];
+
+function FixedShortcutRows({
+  group,
+  platform,
+}: {
+  group: keyof typeof FIXED_SHORTCUT_GROUPS;
+  platform: string;
+}) {
+  const { t } = useI18n();
+  return FIXED_SHORTCUT_GROUPS[group].map((shortcut) => {
+    const keys = fixedShortcutKeys(shortcut, platform);
+    const hint = 'hintKey' in shortcut ? shortcut.hintKey : undefined;
+    if (keys.length === 0) return null;
+
+    return (
+      <li key={`${shortcut.labelKey}-${hint ?? ''}`} className="settings-shortcut-row">
+        <div className="settings-shortcut-info">
+          <span className="settings-shortcut-label">{t(shortcut.labelKey)}</span>
+          {hint && <span className="settings-shortcut-hint">{t(hint)}</span>}
+        </div>
+        <div className="settings-shortcut-control settings-shortcut-fixed-keys">
+          {keys.map((key) => (
+            <kbd key={key} className="settings-shortcut-keys">
+              {key}
+            </kbd>
+          ))}
+        </div>
+      </li>
+    );
+  });
+}
 
 export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const { t, locale } = useI18n();
@@ -69,8 +112,11 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const [recordingAction, setRecordingAction] = useState<
     ShortcutAction | EditorShortcutAction | null
   >(null);
+  const savedShortcuts = useStore((state) => state.shortcuts);
+  const savedEditorShortcuts = useStore((state) => state.editorShortcuts);
   const applySettings = useStore((state) => state.applySettings);
-  const displayPlatform = toDisplayPlatform(window.inkmark.platform);
+  const platform = window.inkmark.platform;
+  const displayPlatform = toDisplayPlatform(platform);
 
   const SECTIONS: ReadonlyArray<{ id: SettingsSection; label: string }> = [
     { id: 'general', label: t('settings.section.general') },
@@ -125,29 +171,55 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
     }
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    applySettings(draft);
-    onClose();
-  };
-
   const shortcutConflicts = findShortcutConflicts(draft.shortcuts);
-  // 应用动作的冲突有两个来源：应用 map 内部互撞、撞上格式快捷键。
   const appConflictsWithEditor = findAppShortcutConflictsWithEditor(
     draft.shortcuts,
     draft.editorShortcuts,
   );
   const editorConflicts = findEditorShortcutConflicts(draft.editorShortcuts, draft.shortcuts);
-  const hasShortcutConflict =
-    SHORTCUT_ACTIONS.some((action) => (shortcutConflicts.get(action)?.length ?? 0) > 0) ||
-    SHORTCUT_ACTIONS.some((action) => (appConflictsWithEditor.get(action)?.length ?? 0) > 0) ||
-    EDITOR_SHORTCUT_ACTIONS.some((action) => (editorConflicts.get(action)?.length ?? 0) > 0);
 
-  // 冲突对象可能来自应用动作或格式动作，统一解析成显示名。
   const conflictLabel = (action: EditorShortcutConflictWith): string =>
     EDITOR_SHORTCUT_ACTIONS.includes(action as EditorShortcutAction)
       ? t(EDITOR_SHORTCUT_ACTION_META[action as EditorShortcutAction].labelKey)
       : t(SHORTCUT_ACTION_META[action as ShortcutAction].labelKey);
+  const appConflictLabels = new Map(
+    SHORTCUT_ACTIONS.map((action) => [
+      action,
+      [
+        ...(shortcutConflicts.get(action) ?? []).map(conflictLabel),
+        ...(appConflictsWithEditor.get(action) ?? []).map(conflictLabel),
+        ...findFixedShortcutConflicts(
+          draft.shortcuts[action],
+          savedShortcuts[action],
+          platform,
+        ).map((key) => t(key)),
+      ],
+    ]),
+  );
+  const editorConflictLabels = new Map(
+    EDITOR_SHORTCUT_ACTIONS.map((action) => [
+      action,
+      [
+        ...(editorConflicts.get(action) ?? []).map(conflictLabel),
+        ...findFixedShortcutConflicts(
+          draft.editorShortcuts[action],
+          savedEditorShortcuts?.[action],
+          platform,
+        ).map((key) => t(key)),
+      ],
+    ]),
+  );
+  const hasShortcutConflict = [
+    ...appConflictLabels.values(),
+    ...editorConflictLabels.values(),
+  ].some((labels) => labels.length > 0);
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (hasShortcutConflict) return;
+    applySettings(draft);
+    onClose();
+  };
 
   // 录制：捕获阶段挂到 window，抢在编辑器/对话框自身处理之前消费按键。
   // Esc 取消录制（不关闭对话框）；纯修饰键或不支持的键继续等待；必须含 Ctrl/Cmd 才接受。
@@ -672,10 +744,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
                         {group.actions.map((action) => {
                           const meta = SHORTCUT_ACTION_META[action];
                           const combo = draft.shortcuts[action];
-                          const conflictWith: EditorShortcutConflictWith[] = [
-                            ...(shortcutConflicts.get(action) ?? []),
-                            ...(appConflictsWithEditor.get(action) ?? []),
-                          ];
+                          const conflictWith = appConflictLabels.get(action) ?? [];
                           const isRecording = recordingAction === action;
                           const unchanged = comboEquals(combo, DEFAULT_SHORTCUT_MAP[action]);
                           return (
@@ -720,13 +789,14 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
                               {conflictWith.length > 0 && (
                                 <span className="settings-shortcut-conflict">
                                   {t('settings.shortcuts.conflict', {
-                                    names: conflictWith.map(conflictLabel).join(listSeparator),
+                                    names: conflictWith.join(listSeparator),
                                   })}
                                 </span>
                               )}
                             </li>
                           );
                         })}
+                        <FixedShortcutRows group={group.id} platform={platform} />
                       </ul>
                     </div>
                   ))}
@@ -740,7 +810,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
                         const meta = EDITOR_SHORTCUT_ACTION_META[action];
                         const combo = draft.editorShortcuts[action];
                         const defaultCombo = DEFAULT_EDITOR_SHORTCUT_MAP[action];
-                        const conflictWith = editorConflicts.get(action) ?? [];
+                        const conflictWith = editorConflictLabels.get(action) ?? [];
                         const isRecording = recordingAction === action;
                         const unchanged = defaultCombo
                           ? !!combo && comboEquals(combo, defaultCombo)
@@ -792,15 +862,24 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
                             {conflictWith.length > 0 && (
                               <span className="settings-shortcut-conflict">
                                 {t('settings.shortcuts.conflict', {
-                                  names: conflictWith.map(conflictLabel).join(listSeparator),
+                                  names: conflictWith.join(listSeparator),
                                 })}
                               </span>
                             )}
                           </li>
                         );
                       })}
+                      <FixedShortcutRows group="formatting" platform={platform} />
                     </ul>
                   </div>
+                  {FIXED_ONLY_SHORTCUT_GROUPS.map(({ id, labelKey }) => (
+                    <div key={id} className="settings-shortcut-group">
+                      <h3 className="settings-shortcut-group-title">{t(labelKey)}</h3>
+                      <ul className="settings-shortcut-list">
+                        <FixedShortcutRows group={id} platform={platform} />
+                      </ul>
+                    </div>
+                  ))}
                 </fieldset>
               )}
             </div>
