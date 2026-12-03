@@ -17,8 +17,9 @@ export interface FixedShortcut {
 // 键位来自原生菜单、应用按键处理和已启用的编辑器键位。Mod 按当前平台显示。
 export const FIXED_SHORTCUT_GROUPS = {
   file: [
-    { labelKey: 'shortcut.nextTab', keys: ['Mod+Tab'] },
-    { labelKey: 'shortcut.previousTab', keys: ['Mod+Shift+Tab'] },
+    // macOS 用 Cmd+Tab 和 Cmd+Shift+Tab 切换应用，InkMark 无法接收默认键位。
+    { labelKey: 'shortcut.nextTab', keys: ['Mod+Tab'], macKeys: [] },
+    { labelKey: 'shortcut.previousTab', keys: ['Mod+Shift+Tab'], macKeys: [] },
   ],
   edit: [
     { labelKey: 'find.nextAria', keys: ['Enter'], hintKey: 'shortcut.findField' },

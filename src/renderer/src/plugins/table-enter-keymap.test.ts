@@ -14,6 +14,7 @@ import {
 import { TextSelection } from '@milkdown/kit/prose/state';
 import { breakHandler, dropBrPlaceholderHandler } from '../markdown-stringify-options';
 import { breaks } from './breaks';
+import { listKeymap } from './list-keymap';
 import { cellBrRemark, cellAwareHardbreak } from './table-cell-breaks';
 import { tableEnterKeymap, tableKeyAction } from './table-enter-keymap';
 
@@ -66,6 +67,7 @@ async function makeEditor(markdown: string) {
     .use(cellBrRemark)
     .use(commonmark)
     .use(gfm)
+    .use(listKeymap)
     .use(breaks)
     .use(cellAwareHardbreak)
     .use(tableEnterKeymap);
@@ -156,11 +158,21 @@ describe('表格内 Enter/Tab 键位（集成：生产编排）', () => {
   });
 });
 
-describe('Shift+Tab 维持上一格（预设键位不被误伤）', () => {
+describe('表格预设跳格键', () => {
   it('Shift+Tab：从第二格回到第一格', async () => {
     const { view } = await makeEditor(TABLE);
     cursorAtText(view, 'b');
     fireKey(view, { key: 'Tab', shiftKey: true });
+    expect(view.state.selection.$from.parent.textContent).toBe('a');
+  });
+
+  it('Ctrl+] 和 Ctrl+[：通过 GFM 预设在单元格间移动', async () => {
+    const { view } = await makeEditor(TABLE);
+    cursorAtText(view, 'a');
+    fireKey(view, { key: ']', ctrlKey: true });
+    expect(view.state.selection.$from.parent.textContent).toBe('b');
+
+    fireKey(view, { key: '[', ctrlKey: true });
     expect(view.state.selection.$from.parent.textContent).toBe('a');
   });
 });

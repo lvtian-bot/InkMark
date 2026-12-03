@@ -20,9 +20,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountSettings() {
+function mountSettings(platform = 'win32') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('inkmark', { platform: 'win32' });
+  vi.stubGlobal('inkmark', { platform });
   useStore.setState({ language: 'zh-CN' });
   const container = document.createElement('div');
   host = container;
@@ -65,6 +65,9 @@ describe('快捷键设置', () => {
     const tableBreak = shortcutRow(container, '单元格内换行');
     expect(tableBreak.querySelector('kbd')?.textContent).toBe('Shift+Enter');
     expect(tableBreak.querySelector('button')).toBeNull();
+    expect(shortcutRow(container, '切换到下一标签页').querySelector('kbd')?.textContent).toBe(
+      'Ctrl+Tab',
+    );
     const customBulletList = shortcutRow(container, '无序列表');
     expect(customBulletList.querySelector('kbd')?.textContent).toBe('Ctrl+-');
     expect(customBulletList.querySelector('button')?.textContent).toBe('录入');
@@ -73,6 +76,14 @@ describe('快捷键设置', () => {
     expect(submit?.disabled).toBe(false);
     act(() => submit?.click());
     expect(useStore.getState().editorShortcuts.bulletList).toEqual(savedCombo);
+  });
+
+  it('macOS 跳过系统占用的标签页组合键，展示原生全屏组合键', () => {
+    const container = mountSettings('darwin');
+
+    expect(container.textContent).not.toContain('切换到下一标签页');
+    expect(container.textContent).not.toContain('切换到上一标签页');
+    expect(shortcutRow(container, '切换全屏').querySelector('kbd')?.textContent).toBe('Ctrl+Cmd+F');
   });
 
   it('在重录键位时显示与固定命令的冲突并阻止保存', () => {
