@@ -2,6 +2,19 @@
 
 所有显著变更都记录在本文件中，格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## 0.3.2（2026-12-03）
+### ⚙️ 工程维护
+- 移除项目内的 Matt Pocock 技能集
+- Merge remote-tracking branch 'origin/master'
+- 忽略 Codex 会话附件
+### ✨ 新增
+- 在设置中展示固定快捷键
+### 📝 文档
+- 更新项目协作规范
+- 补充 Expo 构建与临时文件清理规范
+- 更新退役文档管理规范
+
+**完整对比**: [v0.3.1...v0.3.2](https://github.com/lvtian-bot/InkMark/compare/v0.3.1...v0.3.2)
 ## 0.3.1（2026-11-26）
 ### ✨ 新增
 - 大 Markdown 文档所见即所得模式启用分块只读阅读 (#18)
