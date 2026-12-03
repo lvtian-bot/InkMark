@@ -105,4 +105,40 @@ describe('快捷键设置', () => {
     });
     expect(useStore.getState().editorShortcuts.bold).toEqual(initialStore.editorShortcuts.bold);
   });
+
+  it('将录入的 Ctrl+Shift+= 识别为固定的放大快捷键', () => {
+    const container = mountSettings();
+    const bold = shortcutRow(container, '加粗');
+    act(() => bold.querySelector('button')?.click());
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '+', code: 'Equal', ctrlKey: true, shiftKey: true }),
+      );
+    });
+
+    expect(bold.textContent).toContain('与「放大」冲突');
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { key: 'a', shiftKey: false, recorded: 'Alt+A', conflict: null },
+    { key: 'A', shiftKey: true, recorded: 'Alt+Shift+A', conflict: '与「添加或取消块注释」冲突' },
+  ])('按完整的块注释组合键校验 $recorded', ({ key, shiftKey, recorded, conflict }) => {
+    const container = mountSettings();
+    const blockComment = shortcutRow(container, '添加或取消块注释');
+    expect(blockComment.querySelector('kbd')?.textContent).toBe('Alt+Shift+A');
+
+    const bold = shortcutRow(container, '加粗');
+    act(() => bold.querySelector('button')?.click());
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key, code: 'KeyA', altKey: true, shiftKey }),
+      );
+    });
+
+    expect(bold.querySelector('kbd')?.textContent).toBe(recorded);
+    expect(bold.querySelector('.settings-shortcut-conflict')?.textContent ?? null).toBe(conflict);
+  });
 });

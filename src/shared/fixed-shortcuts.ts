@@ -11,6 +11,7 @@ export interface FixedShortcut {
   readonly keys: readonly string[];
   readonly macKeys?: readonly string[];
   readonly linuxKeys?: readonly string[];
+  readonly recordingAliases?: readonly string[];
   readonly hintKey?: MessageKey;
 }
 
@@ -49,7 +50,7 @@ export const FIXED_SHORTCUT_GROUPS = {
   ],
   view: [
     { labelKey: 'menu.toggleFullScreen', keys: ['F11'], macKeys: ['Ctrl+Cmd+F'] },
-    { labelKey: 'menu.zoomIn', keys: ['Mod++'] },
+    { labelKey: 'menu.zoomIn', keys: ['Mod++'], recordingAliases: ['Mod+Shift+='] },
     { labelKey: 'menu.zoomOut', keys: ['Mod+-'] },
     { labelKey: 'menu.resetZoom', keys: ['Mod+0'] },
   ],
@@ -103,7 +104,7 @@ export const FIXED_SHORTCUT_GROUPS = {
     { labelKey: 'shortcut.toggleLineComment', keys: ['Mod+/'], hintKey: 'shortcut.commentContext' },
     {
       labelKey: 'shortcut.toggleBlockComment',
-      keys: ['Alt+A'],
+      keys: ['Alt+Shift+A'],
       hintKey: 'shortcut.commentContext',
     },
     { labelKey: 'shortcut.undoSelection', keys: ['Mod+U'] },
@@ -135,6 +136,10 @@ export const FIXED_SHORTCUT_GROUPS = {
   ],
 } satisfies Record<string, readonly FixedShortcut[]>;
 
+function resolveMod(key: string, platform: string): string {
+  return key.replace(/^Mod\+/, platform === 'darwin' ? 'Cmd+' : 'Ctrl+');
+}
+
 export function fixedShortcutKeys(shortcut: FixedShortcut, platform: string): string[] {
   const mac = platform === 'darwin';
   const platformKeys = mac
@@ -142,9 +147,7 @@ export function fixedShortcutKeys(shortcut: FixedShortcut, platform: string): st
     : platform === 'linux'
       ? shortcut.linuxKeys
       : undefined;
-  return (platformKeys ?? shortcut.keys).map((key) =>
-    key.replace(/^Mod\+/, mac ? 'Cmd+' : 'Ctrl+'),
-  );
+  return (platformKeys ?? shortcut.keys).map((key) => resolveMod(key, platform));
 }
 
 /** 已保存的组合键继续可用，在新增或改键时检查固定键位冲突。 */
@@ -155,10 +158,17 @@ export function findFixedShortcutConflicts(
 ): MessageKey[] {
   if (!combo || (savedCombo && comboEquals(combo, savedCombo))) return [];
 
-  const keys = formatComboForDisplay(combo, toDisplayPlatform(platform));
-  const conflicts = Object.values(FIXED_SHORTCUT_GROUPS)
-    .flat()
-    .filter((shortcut) => fixedShortcutKeys(shortcut, platform).includes(keys))
+  const recordedKey = formatComboForDisplay(combo, toDisplayPlatform(platform));
+  const fixedShortcuts: readonly FixedShortcut[] = Object.values(FIXED_SHORTCUT_GROUPS).flat();
+  const conflicts = fixedShortcuts
+    .filter((shortcut) => {
+      const keys = fixedShortcutKeys(shortcut, platform);
+      const aliases = shortcut.recordingAliases ?? [];
+      return (
+        keys.includes(recordedKey) ||
+        (keys.length > 0 && aliases.some((alias) => resolveMod(alias, platform) === recordedKey))
+      );
+    })
     .map((shortcut) => shortcut.labelKey);
   return [...new Set(conflicts)];
 }
