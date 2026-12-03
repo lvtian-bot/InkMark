@@ -485,6 +485,16 @@
   gap: 6px;
 }
 
+.settings-shortcut-fixed-keys {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.settings-shortcut-fixed-keys .settings-shortcut-keys {
+  min-width: 0;
+}
+
 .settings-shortcut-keys,
 .settings-shortcut-recording {
   display: inline-flex;

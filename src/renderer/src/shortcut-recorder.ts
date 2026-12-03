@@ -101,8 +101,8 @@ export function normalizeKeyFromEvent(event: KeyboardEvent): string {
 
 /**
  * 录制：从键盘事件生成候选组合键。
- * 纯修饰键或不支持的键返回 null，调用方应继续等待下一次按键。
- * 返回的 combo 反映实际按下的修饰键状态，是否合法（必须有 mod）由调用方判断。
+ * 纯修饰键或不支持的按键返回 null，调用方应继续等待下一次按键。
+ * macOS 的 Control 不参与自定义组合键，避免把系统按键误录成 Cmd 或 Alt 组合。
  */
 export function comboFromKeyboardEvent(
   event: KeyboardEvent,
@@ -113,6 +113,7 @@ export function comboFromKeyboardEvent(
   const key = normalizeKeyFromEvent(event);
   if (!ALLOWED_COMBO_KEYS.has(key)) return null;
   const mac = isPlatformMac(platform);
+  if (mac && event.ctrlKey) return null;
   const mod = mac ? event.metaKey : event.ctrlKey;
   return { mod, alt: event.altKey, shift: event.shiftKey, key };
 }
@@ -126,6 +127,7 @@ export function comboMatchesEvent(
   const key = normalizeKeyFromEvent(event);
   if (key !== combo.key) return false;
   const mac = isPlatformMac(platform);
+  if (mac && event.ctrlKey) return false;
   const mod = mac ? event.metaKey : event.ctrlKey;
   return mod === combo.mod && event.altKey === combo.alt && event.shiftKey === combo.shift;
 }

@@ -119,3 +119,14 @@ describe('comboFromKeyboardEvent', () => {
     expect(comboFromKeyboardEvent(altEvent, 'win32')).toBeNull();
   });
 });
+
+it('macOS 录入和匹配都区分 Cmd+F 与 Ctrl+Cmd+F', () => {
+  const findCombo: ShortcutCombo = { mod: true, alt: false, shift: false, key: 'f' };
+  const findEvent = makeKeyEvent({ metaKey: true, key: 'f', code: 'KeyF' });
+  const fullscreenEvent = makeKeyEvent({ ...findEvent, ctrlKey: true });
+
+  expect(comboFromKeyboardEvent(findEvent, 'darwin')).toEqual(findCombo);
+  expect(comboMatchesEvent(findEvent, findCombo, 'darwin')).toBe(true);
+  expect(comboFromKeyboardEvent(fullscreenEvent, 'darwin')).toBeNull();
+  expect(comboMatchesEvent(fullscreenEvent, findCombo, 'darwin')).toBe(false);
+});
