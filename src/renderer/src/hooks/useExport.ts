@@ -4,6 +4,7 @@ import { confirmDialog } from '../confirm-dialog';
 import { showExportProgress, hideExportProgress } from '../export-progress';
 import { t } from '../i18n';
 import { tabDisplayName } from '../tab-name';
+import { readTabWithPendingEdits } from '../editor-ref';
 import { resolveDocumentKind } from '../../../shared/openable-document';
 import type { ExportKind, ExportDocumentResult } from '../../../shared/export-document';
 
@@ -20,8 +21,7 @@ const PROGRESS_DELAY_MS = 400;
 export function useExport() {
   const exportDocument = useCallback(async (kind: ExportKind): Promise<void> => {
     if (exportInFlight) return;
-    const state = useStore.getState();
-    const tab = state.tabs.find((item) => item.id === state.activeTabId);
+    const tab = readTabWithPendingEdits(useStore.getState().activeTabId);
     if (!tab || tab.isStartPage) return;
 
     // 纯文本/代码文件不参与 Markdown 导出链路，导出结果是错误的 HTML/PDF。

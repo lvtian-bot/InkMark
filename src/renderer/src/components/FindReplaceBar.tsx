@@ -8,6 +8,11 @@ interface FindReplaceBarProps {
   controller: FindReplaceController;
 }
 
+function isCommandEnter(event: KeyboardEvent): boolean {
+  // 部分输入法在确认候选词时仅通过 229 表示该按键由输入法处理。
+  return event.key === 'Enter' && !event.isComposing && event.keyCode !== 229;
+}
+
 export function FindReplaceBar({ controller }: FindReplaceBarProps) {
   const {
     activeIndex,
@@ -53,7 +58,7 @@ export function FindReplaceBar({ controller }: FindReplaceBarProps) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
+              if (isCommandEnter(event.nativeEvent)) {
                 event.preventDefault();
                 if (event.shiftKey) previous();
                 else next();
@@ -152,7 +157,7 @@ export function FindReplaceBar({ controller }: FindReplaceBarProps) {
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
+              if (isCommandEnter(event.nativeEvent)) {
                 event.preventDefault();
                 if (!isReadOnly) replaceCurrent();
               }

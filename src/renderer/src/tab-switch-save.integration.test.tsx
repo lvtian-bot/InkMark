@@ -7,7 +7,8 @@ import { resolveConfirmDialog } from './confirm-dialog';
 import { clearDiskBaseline } from './disk-baseline';
 import { editorHandle } from './editor-ref';
 import { editorStateCache } from './editor-state-cache';
-import { useStore } from './stores/useStore';
+import { sourceEditorHandle } from './source-editor-ref';
+import { resetToggleViewModeThrottleForTesting, useStore } from './stores/useStore';
 import type { InkMarkAPI } from './types';
 
 vi.mock('./hooks/useFileTree', () => ({ useFileTree: () => ({ closeRoot: () => undefined }) }));
@@ -31,7 +32,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function openTabs(autoSave = false) {
+async function openTabs(autoSave = false, overrides: Partial<InkMarkAPI> = {}, content = original) {
+  resetToggleViewModeThrottleForTesting();
   vi.stubGlobal('requestIdleCallback', () => 1);
   vi.stubGlobal('cancelIdleCallback', () => undefined);
   const saveFile = vi.fn<InkMarkAPI['saveFile']>(async () => ({ status: 'ok', mtime: 2 }));
@@ -40,6 +42,7 @@ async function openTabs(autoSave = false) {
     listRecoveryDrafts: async () => [],
     getFileMtime: async () => ({ status: 'ok', mtime: 1 }),
     saveFile,
+    ...overrides,
   };
   vi.stubGlobal(
     'inkmark',
@@ -51,9 +54,7 @@ async function openTabs(autoSave = false) {
   const otherId = useStore
     .getState()
     .addTab({ filePath: 'D:/notes/other.md', content: '另一份正文\n', fileMtime: 1 });
-  const originalId = useStore
-    .getState()
-    .addTab({ filePath: path, content: original, fileMtime: 1 });
+  const originalId = useStore.getState().addTab({ filePath: path, content, fileMtime: 1 });
   root = createRoot(document.body.appendChild(document.createElement('div')));
   await act(async () => {
     root?.render(<App />);
@@ -188,4 +189,147 @@ it('保存等待写盘时继续输入，旧保存成功后仍保留新输入的�
   });
   await closeOriginalTab();
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('未保存的更改');
+});
+
+function toggleSourceMode() {
+  document.querySelector<HTMLButtonElement>('button.status-mode-btn')!.click();
+}
+
+it.each([false, true])(
+  '刚输入就切到源码，关闭或自动保存保护最新正文：自动保存=%s',
+  async (autoSave) => {
+    const { editor, tab, saveFile } = await openTabs(autoSave);
+    vi.useFakeTimers();
+    await act(async () => {
+      editor.insertText('切换前输入');
+      toggleSourceMode();
+    });
+    expect(useStore.getState().viewMode).toBe('source');
+    expect(sourceEditorHandle.current?.getValue()).toContain('切换前输入');
+    expect(tab()).toMatchObject({
+      sourceContent: expect.stringContaining('切换前输入'),
+      isDirty: true,
+    });
+    if (autoSave) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3500);
+      });
+      expect(saveFile).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('切换前输入'),
+        path,
+        1,
+      );
+      expect(tab()?.isDirty).toBe(false);
+    } else {
+      await closeOriginalTab();
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('未保存的更改');
+    }
+  },
+);
+
+it('只浏览并往返切换模式后保存，保留原始链接定义与 CRLF', async () => {
+  const source = original.replaceAll('\n', '\r\n');
+  const { tab, saveFile } = await openTabs(false, {}, source);
+  await act(async () => toggleSourceMode());
+  expect(sourceEditorHandle.current?.getValue()).toContain('[备用链接]');
+  expect(tab()).toMatchObject({ sourceContent: source, isDirty: false });
+  resetToggleViewModeThrottleForTesting();
+  await act(async () => toggleSourceMode());
+  await act(async () => saveWithShortcut());
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(source, path, 1);
+});
+
+it.each([false, true])('打开文件时按实际输入决定是否复用空白标签：有输入=%s', async (hasInput) => {
+  const incomingPath = 'D:/notes/incoming.md';
+  const reading = Promise.withResolvers<{ path: string; mtime: number; content: string }>();
+  let openPath!: (filePath: string) => void;
+  const { editor } = await openTabs(false, {
+    onOpenFilePath: (callback) => {
+      openPath = callback;
+    },
+    openFilePath: () => reading.promise,
+  });
+  let blankId = '';
+  await act(async () => {
+    blankId = useStore.getState().addTab({ startPage: false });
+  });
+  await act(async () => {
+    openPath(incomingPath);
+    if (hasInput) editor.insertText('临时笔记');
+    reading.resolve({ path: incomingPath, content: '打开的文件\n', mtime: 1 });
+  });
+  const { tabs, activeTabId } = useStore.getState();
+  expect(tabs.find((item) => item.id === activeTabId)?.filePath).toBe(incomingPath);
+  if (hasInput) {
+    expect(activeTabId).not.toBe(blankId);
+    expect(tabs.find((item) => item.id === blankId)).toMatchObject({
+      sourceContent: expect.stringContaining('临时笔记'),
+      filePath: null,
+      isDirty: true,
+    });
+  } else {
+    expect(activeTabId).toBe(blankId);
+  }
+});
+
+it.each(['html', 'pdf'] as const)('刚输入就导出 %s，导出包含新字且原文件仍待保存', async (kind) => {
+  let exportFromMenu!: () => void;
+  const exportDocument = vi.fn<InkMarkAPI['exportDocument']>(async () => ({ status: 'canceled' }));
+  const subscribe = (callback: () => void) => {
+    exportFromMenu = callback;
+  };
+  const { editor, tab, saveFile } = await openTabs(false, {
+    exportDocument,
+    [kind === 'html' ? 'onMenuExportHtml' : 'onMenuExportPdf']: subscribe,
+  });
+  await act(async () => {
+    editor.insertText('末次输入');
+    exportFromMenu();
+  });
+  expect(exportDocument).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      kind,
+      sourcePath: path,
+      markdown: expect.stringContaining('末次输入'),
+    }),
+  );
+  expect(tab()?.isDirty).toBe(true);
+  expect(saveFile).not.toHaveBeenCalled();
+});
+
+it('输入法确认候选词的回车不会跳转或替换，普通回车仍生效', async () => {
+  const { editor } = await openTabs(false, {}, '正文 正文\n');
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', ctrlKey: true, bubbles: true }));
+  });
+  const find = document.querySelector<HTMLInputElement>('.find-replace-input')!;
+  const replace = document.querySelector<HTMLInputElement>('.find-replace-replacement')!;
+  const write = (input: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const enter = (input: HTMLInputElement, init: KeyboardEventInit = {}) =>
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }),
+    );
+  const count = () => document.querySelector('.find-replace-count')?.textContent;
+  await act(async () => write(find, '正文'));
+  await act(async () => write(replace, 'pin'));
+  await vi.waitFor(() => expect(count()).toBe('1 / 2'));
+  await act(async () => {
+    expect(enter(find, { isComposing: true })).toBe(true);
+    expect(enter(replace, { isComposing: true })).toBe(true);
+    expect(enter(replace, { keyCode: 229 })).toBe(true);
+  });
+  expect(count()).toBe('1 / 2');
+  expect(editor.getMarkdown()).toBe('正文 正文\n');
+  await act(async () => {
+    enter(find);
+  });
+  expect(count()).toBe('2 / 2');
+  await act(async () => write(replace, '拼'));
+  await act(async () => {
+    enter(replace);
+  });
+  expect(editor.getMarkdown()).toBe('正文 拼\n');
 });

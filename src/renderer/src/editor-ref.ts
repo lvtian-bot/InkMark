@@ -1,6 +1,7 @@
 import type { EditorState } from '@milkdown/kit/prose/state';
 import type { TextMatch } from './find-replace';
 import type { FindTextSegment } from './find-replace-doc';
+import { isLargeMarkdownTab, selectViewMode, useStore, type Tab } from './stores/useStore';
 
 export interface TextReplacement extends TextMatch {
   text: string;
@@ -63,3 +64,20 @@ export interface EditorHandle {
 }
 
 export const editorHandle: { current: EditorHandle | null } = { current: null };
+
+/** 读取文件操作所需的最新标签，仅活动的可编辑所见即所得文档需要先上报输入。 */
+export function readTabWithPendingEdits(tabId: string): Tab | undefined {
+  const state = useStore.getState();
+  const tab = state.tabs.find((item) => item.id === tabId);
+  if (
+    !tab ||
+    tab.id !== state.activeTabId ||
+    tab.isStartPage ||
+    tab.externalUpdatePending ||
+    selectViewMode(state) !== 'wysiwyg' ||
+    isLargeMarkdownTab(tab)
+  )
+    return tab;
+  editorHandle.current?.flushPendingChanges();
+  return useStore.getState().tabs.find((item) => item.id === tabId);
+}
