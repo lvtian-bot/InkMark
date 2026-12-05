@@ -527,7 +527,7 @@ function AppContent() {
   );
 
   const handleDocChange = useCallback(
-    (doc: unknown) => {
+    (doc: unknown, markdown: string) => {
       const state = useStore.getState();
       const activeTab = state.tabs.find((t) => t.id === state.activeTabId);
       // 所见即所得编辑器隐藏或大文档只读阅读期间，拒绝迟到或误触发的编辑通知覆盖源码真源。
@@ -539,8 +539,10 @@ function AppContent() {
         return;
       notifyFindContentChanged();
       if (switchingRef.current) return;
-      setSourceContent(editorHandle.current?.getMarkdown() ?? '');
-      fileOps.markDirty();
+      if (activeTab && markdown !== activeTab.sourceContent) {
+        setSourceContent(markdown);
+        fileOps.markDirty();
+      }
       updateOutline(doc);
       updateWordCount(doc);
     },

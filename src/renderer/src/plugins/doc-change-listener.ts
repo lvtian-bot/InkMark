@@ -17,7 +17,6 @@ export function createDocChangeListener(
   return (ctx) => async () => {
     await ctx.wait(InitReady);
 
-    let prevDoc: ProseNode | null = null;
     let latestDoc: ProseNode | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -33,12 +32,8 @@ export function createDocChangeListener(
       if (!latestDoc) return;
       const doc = latestDoc;
       latestDoc = null;
-      if (prevDoc && !prevDoc.eq(doc)) {
-        prevDoc = doc;
-        onUpdated(ctx, doc);
-      } else {
-        prevDoc = doc;
-      }
+      // 已同步正文由编辑器维护，期间可能通过手动保存提前上报。
+      onUpdated(ctx, doc);
     };
 
     const plugin = new Plugin({
@@ -50,10 +45,9 @@ export function createDocChangeListener(
         },
       }),
       state: {
-        init: (_, instance) => {
+        init: () => {
           cancelTimer();
           latestDoc = null;
-          prevDoc = instance.doc;
           return null;
         },
         apply: (tr, value) => {

@@ -108,26 +108,20 @@ export function useFile(
 
   // 所见即所得编辑器有 200ms 上报防抖：保存、关页、外部冲突锁定只读前先把尚未同步的
   // 编辑刷回标签真源，防止锁定后被只读通知守卫丢弃或拿旧正文做对比/写盘。
-  const flushPendingWysiwygEdit = useCallback(
-    (tabId: string): boolean => {
-      const state = useStore.getState();
-      const tab = state.tabs.find((item) => item.id === tabId);
-      if (!tab) return false;
-      if (
-        tabId === state.activeTabId &&
-        selectViewMode(state) === 'wysiwyg' &&
-        !isLargeMarkdownTab(tab)
-      ) {
-        const pendingMd = editorHandle.current?.getPendingMarkdown();
-        if (pendingMd != null && pendingMd !== tab.sourceContent) {
-          updateTab(tabId, { sourceContent: pendingMd, isDirty: true });
-          return true;
-        }
-      }
-      return tab.isDirty;
-    },
-    [updateTab],
-  );
+  const flushPendingWysiwygEdit = useCallback((tabId: string): boolean => {
+    const state = useStore.getState();
+    const tab = state.tabs.find((item) => item.id === tabId);
+    if (!tab) return false;
+    if (
+      tabId === state.activeTabId &&
+      selectViewMode(state) === 'wysiwyg' &&
+      !isLargeMarkdownTab(tab)
+    ) {
+      editorHandle.current?.flushPendingChanges();
+      return useStore.getState().tabs.find((item) => item.id === tabId)?.isDirty ?? false;
+    }
+    return tab.isDirty;
+  }, []);
 
   // 附件复制可能改写图片路径，磁盘正文、标签真源与可见编辑器必须一起接收。
   // 对话框期间改过正文时，不能把旧快照的路径改写覆盖到新内容或另一个文档上。
