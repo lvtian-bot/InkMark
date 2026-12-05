@@ -597,9 +597,8 @@ function AppContent() {
     // 目标模式按目标标签同步推导：布局 effect 早于 viewModeRef 的被动更新，
     // 直接读 ref 会拿到旧模式，把受限标签内容先装进所见即所得再经序列化搬运。
     const targetMode = resolveTabViewMode(newTab, useStore.getState().viewMode);
-    const oldTabUsesLargeReader =
-      !!oldTabId &&
-      isLargeMarkdownTab(useStore.getState().tabs.find((item) => item.id === oldTabId));
+    const oldTab = useStore.getState().tabs.find((item) => item.id === oldTabId);
+    const oldTabUsesLargeReader = isLargeMarkdownTab(oldTab);
     const newTabUsesLargeReader = isLargeMarkdownTab(newTab);
     // 旧标签此前展示用的模式：切到纯文本会强制源码，两个模式可能不同，
     // 此时两个编辑器的内容分属新旧两个标签，捕获必须按展示模式取。
@@ -610,26 +609,26 @@ function AppContent() {
     }
 
     let oldTabWasLarge = false;
-    if (oldTabId) {
-      const oldTab = useStore.getState().tabs.find((item) => item.id === oldTabId);
+    if (oldTab) {
       const oldTabSkippedWysiwyg =
-        !!oldTab &&
-        (resolveDocumentKind(tabDocumentPath(oldTab)) === 'text' || oldTabUsesLargeReader);
+        oldTab.isStartPage ||
+        resolveDocumentKind(tabDocumentPath(oldTab)) === 'text' ||
+        oldTabUsesLargeReader;
       const scrollTop =
         captureMode === 'source'
           ? (sourceEditorHandle.current?.getScrollTop() ?? 0)
           : oldTabUsesLargeReader
-            ? (readLargeReaderScrollTop(oldTabId) ?? oldTab?.wysiwygScrollTop ?? 0)
+            ? (readLargeReaderScrollTop(oldTabId) ?? oldTab.wysiwygScrollTop)
             : (editorHandle.current?.getScrollTop() ?? 0);
-      // 句柄未就绪（懒加载未完成）不等于正文为空：回退用标签已存的正文，
-      // 否则启动连开多个文件会把尚未展示标签的正文清空。
+      // 切走时编辑器仍展示旧标签。只读取尚未上报的输入，未编辑时保留原始 Markdown。
+      const pendingMarkdown =
+        captureMode === 'wysiwyg' && !oldTabSkippedWysiwyg && !oldTab.externalUpdatePending
+          ? editorHandle.current?.getPendingMarkdown()
+          : null;
       const sourceContent =
         captureMode === 'source'
-          ? (sourceEditorHandle.current?.getValue() ?? oldTab?.sourceContent ?? '')
-          : oldTabSkippedWysiwyg
-            ? // 文本或大文档只读标签从未装入所见即所得编辑器：保留标签已存正文。
-              (oldTab.sourceContent ?? '')
-            : (editorHandle.current?.getMarkdown() ?? oldTab?.sourceContent ?? '');
+          ? (sourceEditorHandle.current?.getValue() ?? oldTab.sourceContent)
+          : (pendingMarkdown ?? oldTab.sourceContent);
       oldTabWasLarge = oldTabUsesLargeReader || isLargeMarkdownContent(sourceContent);
       if (captureMode === 'source') {
         const state = sourceEditorHandle.current?.getEditorState();
@@ -637,11 +636,16 @@ function AppContent() {
       } else {
         const state = editorHandle.current?.getEditorState();
         // 文本/大文档只读旧标签不同步所见即所得编辑器缓存。
-        if (state && oldTab && !oldTabSkippedWysiwyg && !oldTabWasLarge) {
+        if (state && !oldTabSkippedWysiwyg && !oldTabWasLarge) {
           editorStateCache.capture(oldTabId, 'wysiwyg', sourceContent, state);
         }
       }
-      updateTab(oldTabId, { sourceContent, ...scrollPositionUpdate(captureMode, scrollTop) });
+      updateTab(oldTabId, {
+        sourceContent,
+        isDirty:
+          oldTab.isDirty || (pendingMarkdown != null && pendingMarkdown !== oldTab.sourceContent),
+        ...scrollPositionUpdate(captureMode, scrollTop),
+      });
     }
 
     switchingRef.current = true;
