@@ -16,6 +16,7 @@ const editorSpies = vi.hoisted(() => ({
   setMarkdown: vi.fn(),
   clear: vi.fn(),
   getMarkdown: vi.fn(() => ''),
+  flushPendingChanges: vi.fn<() => void>(),
   replaceTextMatches: vi.fn(),
 }));
 
@@ -41,6 +42,7 @@ vi.mock('./components/Editor', async () => {
             return currentMd;
           },
           getPendingMarkdown: () => null,
+          flushPendingChanges: editorSpies.flushPendingChanges,
           getSelectedMarkdown: () => '',
           getFindSegments: () => [{ from: 0, text: currentMd }],
           replaceTextMatches: () => {
@@ -228,6 +230,7 @@ describe('大文档所见即所得只读预览与源码编辑切换', () => {
     editorSpies.setMarkdown.mockClear();
     editorSpies.clear.mockClear();
     editorSpies.getMarkdown.mockClear();
+    editorSpies.flushPendingChanges.mockReset();
     editorSpies.replaceTextMatches.mockClear();
     fileTreeMocks.onRenameFile = undefined;
     fileTreeMocks.renameEntry.mockClear();
@@ -314,10 +317,10 @@ describe('大文档所见即所得只读预览与源码编辑切换', () => {
     expect(app.host.querySelector('.large-document-banner')).toBeNull();
     expect(app.host.querySelector('[data-testid="mock-toolbar"]')).not.toBeNull();
 
-    const updatedContent = largeContent.replace('# Original Title', '# Edited In Source');
     await act(async () => {
-      sourceEditorHandle.current?.setValue(updatedContent);
+      sourceEditorHandle.current?.replaceRange(2, '# Original Title'.length, 'Edited In Source');
     });
+    expect(useStore.getState().tabs.find((tab) => tab.filePath === largePath)?.isDirty).toBe(true);
 
     const modeBtn = app.host.querySelector('.status-mode-btn') as HTMLButtonElement;
     await act(async () => {
@@ -621,6 +624,41 @@ describe('大文档所见即所得只读预览与源码编辑切换', () => {
     expect(partialSetData).not.toHaveBeenCalled();
     expect(largeReaderHandle.current?.getSelectedText()).not.toBe(twoChunkContent);
   });
+
+  it.each([false, true])(
+    'Markdown 重命名为文本时保留原文或等待期间的输入：有输入=%s',
+    async (hasInput) => {
+      const path = 'D:/docs/notes.md';
+      const source = '正文\n\n[备用]: /notes\n';
+      const app = mountApp({ [path]: source });
+      await app.start();
+      await app.openFile(path);
+      await act(async () => useStore.setState({ fileTreeVisible: true }));
+      const rename = Promise.withResolvers<{ path: string; mtime: number }>();
+      fileTreeMocks.renameEntry.mockReturnValueOnce(rename.promise);
+      editorSpies.getMarkdown.mockClear();
+      await act(async () =>
+        fileTreeMocks.onRenameFile?.({ name: 'notes.md', absolutePath: path, kind: 'file' }),
+      );
+      await act(async () => resolvePromptDialog('notes.txt'));
+      expect(fileTreeMocks.renameEntry).toHaveBeenCalledOnce();
+      if (hasInput) {
+        editorSpies.flushPendingChanges.mockImplementationOnce(() => {
+          const state = useStore.getState();
+          state.updateTab(state.activeTabId, { sourceContent: '尚未上报的输入\n', isDirty: true });
+        });
+      }
+      await act(async () => rename.resolve({ path: 'D:/docs/notes.txt', mtime: 2 }));
+      const state = useStore.getState();
+      expect(state.tabs.find((tab) => tab.id === state.activeTabId)).toMatchObject({
+        filePath: 'D:/docs/notes.txt',
+        isDirty: hasInput,
+        sourceContent: hasInput ? '尚未上报的输入\n' : source,
+      });
+      expect(sourceEditorHandle.current?.getValue()).toBe(hasInput ? '尚未上报的输入\n' : source);
+      expect(editorSpies.getMarkdown).not.toHaveBeenCalled();
+    },
+  );
 
   it('源码切入大文档只读阅读模式后通过文件树重命名，保留完整正文且不读取隐藏 Milkdown', async () => {
     const docPath = 'D:/docs/rename-big.md';

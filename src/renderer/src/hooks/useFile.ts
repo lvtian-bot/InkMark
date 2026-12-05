@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { isLargeMarkdownTab, selectViewMode, tabDocumentPath, useStore } from '../stores/useStore';
+import { selectViewMode, tabDocumentPath, useStore } from '../stores/useStore';
 import { editorStateCache } from '../editor-state-cache';
-import { editorHandle } from '../editor-ref';
+import { editorHandle, readTabWithPendingEdits } from '../editor-ref';
 import { confirmDialog } from '../confirm-dialog';
 import { isImageUploadInProgress, waitForImageUploads } from '../image-upload';
 import { clearLargeReaderScrollTop } from '../large-reader-ref';
@@ -106,23 +106,6 @@ export function useFile(
     return tab?.sourceContent ?? '';
   }, []);
 
-  // 所见即所得编辑器有 200ms 上报防抖：保存、关页、外部冲突锁定只读前先把尚未同步的
-  // 编辑刷回标签真源，防止锁定后被只读通知守卫丢弃或拿旧正文做对比/写盘。
-  const flushPendingWysiwygEdit = useCallback((tabId: string): boolean => {
-    const state = useStore.getState();
-    const tab = state.tabs.find((item) => item.id === tabId);
-    if (!tab) return false;
-    if (
-      tabId === state.activeTabId &&
-      selectViewMode(state) === 'wysiwyg' &&
-      !isLargeMarkdownTab(tab)
-    ) {
-      editorHandle.current?.flushPendingChanges();
-      return useStore.getState().tabs.find((item) => item.id === tabId)?.isDirty ?? false;
-    }
-    return tab.isDirty;
-  }, []);
-
   // 附件复制可能改写图片路径，磁盘正文、标签真源与可见编辑器必须一起接收。
   // 对话框期间改过正文时，不能把旧快照的路径改写覆盖到新内容或另一个文档上。
   const applySavedCopy = useCallback(
@@ -187,11 +170,9 @@ export function useFile(
         ]);
         return false;
       }
-      const currentState = useStore.getState();
-      const targetTab = currentState.tabs.find((tab) => tab.id === tabId);
+      const targetTab = readTabWithPendingEdits(tabId);
       if (!targetTab) return false;
-      flushPendingWysiwygEdit(tabId);
-      const content = getTabMarkdown(tabId);
+      const content = targetTab.sourceContent;
       let result;
       try {
         result = await window.inkmark.saveFileAs(content, tabDocumentPath(targetTab));
@@ -212,7 +193,7 @@ export function useFile(
       }
       return false;
     },
-    [applySavedCopy, cancelAutoSaveTimer, flushPendingWysiwygEdit, getTabMarkdown],
+    [applySavedCopy, cancelAutoSaveTimer],
   );
 
   const reloadTab = useCallback(
@@ -291,7 +272,7 @@ export function useFile(
       if (conflictDialogTabIdsRef.current.has(tabId)) return 'unresolved';
       conflictDialogTabIdsRef.current.add(tabId);
       cancelAutoSaveTimer(tabId);
-      flushPendingWysiwygEdit(tabId);
+      readTabWithPendingEdits(tabId);
       updateTab(tabId, { externalUpdatePending: true });
       try {
         for (;;) {
@@ -388,30 +369,18 @@ export function useFile(
         conflictDialogTabIdsRef.current.delete(tabId);
       }
     },
-    [
-      cancelAutoSaveTimer,
-      flushPendingWysiwygEdit,
-      getTabMarkdown,
-      notifyMissingFile,
-      reloadTab,
-      saveTabAs,
-      updateTab,
-    ],
+    [cancelAutoSaveTimer, getTabMarkdown, notifyMissingFile, reloadTab, saveTabAs, updateTab],
   );
 
   const saveTab = useCallback(
     async (tabId: string, automatic = false): Promise<boolean> => {
-      const tab = useStore.getState().tabs.find((t) => t.id === tabId);
+      const tab = readTabWithPendingEdits(tabId);
       if (!tab) return false;
-
-      flushPendingWysiwygEdit(tabId);
-      const liveTab = useStore.getState().tabs.find((t) => t.id === tabId) ?? tab;
-      const content = getTabMarkdown(tabId);
-
-      const path = liveTab.filePath;
+      const content = tab.sourceContent;
+      const path = tab.filePath;
       if (path) {
-        if (liveTab.externalUpdatePending) {
-          if (!liveTab.isDirty) return false;
+        if (tab.externalUpdatePending) {
+          if (!tab.isDirty) return false;
           const outcome = await resolveExternalConflict(tabId);
           return outcome === 'saved';
         }
@@ -419,13 +388,13 @@ export function useFile(
         try {
           result = await saveWithAuthorization(
             path,
-            () => window.inkmark.saveFile(content, path, liveTab.fileMtime),
+            () => window.inkmark.saveFile(content, path, tab.fileMtime),
             () => {
               if (automatic) return false;
               const current = useStore.getState().tabs.find((item) => item.id === tabId);
               return (
                 current?.filePath === path &&
-                current.fileMtime === liveTab.fileMtime &&
+                current.fileMtime === tab.fileMtime &&
                 getTabMarkdown(tabId) === content
               );
             },
@@ -477,7 +446,7 @@ export function useFile(
       }
       return false;
     },
-    [applySavedCopy, flushPendingWysiwygEdit, getTabMarkdown, resolveExternalConflict, updateTab],
+    [applySavedCopy, getTabMarkdown, resolveExternalConflict, updateTab],
   );
 
   // —— 自动保存 ——
@@ -550,7 +519,8 @@ export function useFile(
         activeTab &&
         !activeTab.filePath &&
         !activeTab.isDirty &&
-        activeTab.sourceContent === ''
+        activeTab.sourceContent === '' &&
+        readTabWithPendingEdits(activeTab.id)?.isDirty === false
       ) {
         editorStateCache.dispose(activeTab.id);
         const isTextDoc = resolveDocumentKind(result.path) === 'text';
@@ -652,18 +622,16 @@ export function useFile(
         ]);
         return false;
       }
-      const tab = currentState.tabs.find((t) => t.id === id);
+      const tab = readTabWithPendingEdits(id);
       if (!tab) return false;
-
-      let dirty = flushPendingWysiwygEdit(id);
-      const liveTabAfterFlush = useStore.getState().tabs.find((t) => t.id === id) ?? tab;
+      let dirty = tab.isDirty;
       // 自动保存开启时先补存：干净关闭不打扰；冲突或保存失败仍走原有询问。
       if (
         isAutoSaveEligible({
           enabled: useStore.getState().autoSave,
-          filePath: liveTabAfterFlush.filePath,
+          filePath: tab.filePath,
           isDirty: dirty,
-          externalUpdatePending: liveTabAfterFlush.externalUpdatePending,
+          externalUpdatePending: tab.externalUpdatePending,
         })
       ) {
         await flushAutoSave(id);
@@ -673,7 +641,7 @@ export function useFile(
       if (dirty) {
         const choice = await confirmDialog(
           t('confirm.unsavedChanges'),
-          t('confirm.unsavedChangesBody', { name: tabDisplayName(liveTabAfterFlush, t) }),
+          t('confirm.unsavedChangesBody', { name: tabDisplayName(tab, t) }),
           [t('common.save'), t('common.dontSave'), t('common.cancel')],
         );
         const closeDecision = decideCloseDirty({ isDirty: true, choice });
@@ -694,7 +662,7 @@ export function useFile(
       closeTabStore(id);
       return true;
     },
-    [cancelAutoSaveTimer, closeTabStore, flushAutoSave, flushPendingWysiwygEdit, saveTab],
+    [cancelAutoSaveTimer, closeTabStore, flushAutoSave, saveTab],
   );
 
   // 文件树重命名后同步标签身份：路径、文件名与磁盘基线一起切换，未保存
@@ -707,6 +675,8 @@ export function useFile(
       const kindChanged = resolveDocumentKind(oldPath) !== resolveDocumentKind(newPath);
       for (const tab of useStore.getState().tabs) {
         if (!tab.filePath || filePathKey(tab.filePath) !== key) continue;
+        // 文件移动期间仍可能输入，按旧路径和模式上报后再更新标签身份。
+        readTabWithPendingEdits(tab.id);
         missingNotifiedTabIdsRef.current.delete(tab.id);
         // 跨类型重命名（后台标签同样命中）：缓存快照按内容匹配，不含文档
         // 类型维度，不清理会恢复出旧类型的编辑器配置（Markdown 高亮、丢失
@@ -804,18 +774,15 @@ export function useFile(
     }
     const tabsToClose = useStore.getState().tabs;
     for (const tab of tabsToClose) {
-      const liveTab = useStore.getState().tabs.find((t) => t.id === tab.id);
-      if (!liveTab) continue;
-
-      const liveDirty = flushPendingWysiwygEdit(tab.id);
-      if (!liveDirty) continue;
+      const liveTab = readTabWithPendingEdits(tab.id);
+      if (!liveTab?.isDirty) continue;
 
       let shouldAsk = true;
       if (
         isAutoSaveEligible({
           enabled: useStore.getState().autoSave,
           filePath: liveTab.filePath,
-          isDirty: liveDirty,
+          isDirty: liveTab.isDirty,
           externalUpdatePending: liveTab.externalUpdatePending,
         })
       ) {
@@ -848,7 +815,7 @@ export function useFile(
       }
     }
     return true;
-  }, [saveTab, flushAutoSave, flushPendingWysiwygEdit]);
+  }, [saveTab, flushAutoSave]);
 
   const closeWindow = useCallback(async (): Promise<boolean> => {
     if (!(await prepareToClose())) return false;
@@ -951,12 +918,13 @@ export function useFile(
             missingNotifiedTabIdsRef.current.delete(snapshotTab.id);
             const currentTab = useStore.getState().tabs.find((tab) => tab.id === snapshotTab.id);
             if (!currentTab?.filePath || currentTab.filePath !== snapshotTab.filePath) continue;
-            const liveDirty = flushPendingWysiwygEdit(currentTab.id);
+            const liveTab = readTabWithPendingEdits(currentTab.id);
+            if (!liveTab) continue;
             const changeDecision = decideExternalChange({
-              fileMtime: currentTab.fileMtime,
+              fileMtime: liveTab.fileMtime,
               diskMtime: res.mtime,
-              isDirty: liveDirty,
-              externalUpdatePending: currentTab.externalUpdatePending,
+              isDirty: liveTab.isDirty,
+              externalUpdatePending: liveTab.externalUpdatePending,
             });
             if (changeDecision === 'noop') continue;
 
@@ -973,13 +941,7 @@ export function useFile(
         checkingRef.current = false;
       }
     },
-    [
-      cancelAutoSaveTimer,
-      flushPendingWysiwygEdit,
-      notifyMissingFile,
-      resolveExternalConflict,
-      updateTab,
-    ],
+    [cancelAutoSaveTimer, notifyMissingFile, resolveExternalConflict, updateTab],
   );
 
   const reloadActiveTab = useCallback(async (): Promise<void> => {

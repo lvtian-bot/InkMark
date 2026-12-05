@@ -211,6 +211,7 @@ function AppContent() {
     [updateSourceOutline, updateSourceWordCount],
   );
   const fileOps = useFile(setMarkdown, viewMode, refreshSourceMetadata);
+  const { markDirty } = fileOps;
   useDraftRecovery();
   const { exportDocument: runExport } = useExport();
   const fileTree = useFileTree(activeFilePath);
@@ -328,25 +329,6 @@ function AppContent() {
       // 否则存在未处理的外部版本，重命名会把基线洗掉导致静默覆盖
       const baselineTab = liveAffected.find((tab) => tab.fileMtime != null);
       const renameTabIds = liveAffected.map((tab) => tab.id);
-      // 重命名会改变文档类型并触发模式翻转：先把可见编辑器里尚未上报的
-      // 最新内容刷进标签正文，避免类型翻转后迟到通知被拒而丢失键入。
-      const state0 = useStore.getState();
-      const activeTab0 = state0.tabs.find((tab) => tab.id === state0.activeTabId);
-      if (
-        activeTab0 &&
-        renameTabIds.includes(activeTab0.id) &&
-        selectViewMode(state0) === 'wysiwyg' &&
-        !isLargeMarkdownTab(activeTab0)
-      ) {
-        // 刷新的正文可能包含 Milkdown 尚未上报的键入：类型翻转后迟到通知
-        // 会被拒绝，因此刷新后必须标记未保存并交给自动保存，否则关闭时
-        // 静默丢失。内容与已存正文一致（干净文档重命名）时不标脏。
-        const flushed = editorHandle.current?.getMarkdown() ?? activeTab0.sourceContent;
-        updateTab(activeTab0.id, {
-          sourceContent: flushed,
-          isDirty: flushed !== activeTab0.sourceContent ? true : activeTab0.isDirty,
-        });
-      }
       // 重命名执行期间抑制自动保存:主进程已移动文件而标签路径尚未更新时,
       // 待存定时器若触发会把内容写回旧路径、重新创建旧文件
       fileOps.suppressAutoSaveForTabs(renameTabIds);
@@ -378,7 +360,7 @@ function AppContent() {
       // 主进程最近记录已迁移,挂载中的开始页重拉列表
       setRecentRefreshKey((key) => key + 1);
     },
-    [fileTree, fileOps, t, updateTab],
+    [fileTree, fileOps, t],
   );
 
   const handleFileTreeDeleteEntry = useCallback(
@@ -627,10 +609,7 @@ function AppContent() {
         captureMode === 'wysiwyg' && !oldTabSkippedWysiwyg && !oldTab.externalUpdatePending
           ? editorHandle.current?.getPendingMarkdown()
           : null;
-      const sourceContent =
-        captureMode === 'source'
-          ? (sourceEditorHandle.current?.getValue() ?? oldTab.sourceContent)
-          : (pendingMarkdown ?? oldTab.sourceContent);
+      const sourceContent = pendingMarkdown ?? oldTab.sourceContent;
       oldTabWasLarge = oldTabUsesLargeReader || isLargeMarkdownContent(sourceContent);
       if (captureMode === 'source') {
         const state = sourceEditorHandle.current?.getEditorState();
@@ -740,22 +719,28 @@ function AppContent() {
     prevModeRef.current = viewMode;
     const tabId = useStore.getState().activeTabId;
     const currentTab = useStore.getState().tabs.find((item) => item.id === tabId);
+    if (!currentTab) return;
     const currentTabIsLarge = isLargeMarkdownTab(currentTab);
     const scrollTop =
       prev === 'source'
         ? (sourceEditorHandle.current?.getScrollTop() ?? 0)
         : currentTabIsLarge
-          ? (readLargeReaderScrollTop(tabId) ?? currentTab?.wysiwygScrollTop ?? 0)
+          ? (readLargeReaderScrollTop(tabId) ?? currentTab.wysiwygScrollTop)
           : (editorHandle.current?.getScrollTop() ?? 0);
     updateTab(tabId, scrollPositionUpdate(prev, scrollTop));
     switchingRef.current = true;
+    const tabIsText = resolveDocumentKind(tabDocumentPath(currentTab)) === 'text';
     if (viewMode === 'source') {
-      const tab = useStore.getState().tabs.find((item) => item.id === tabId);
-      const tabIsText = !!tab && resolveDocumentKind(tabDocumentPath(tab)) === 'text';
-      const tabSkippedWysiwyg = !!tab && (tabIsText || isLargeMarkdownTab(tab));
-      const md = tabSkippedWysiwyg
-        ? tab.sourceContent
-        : (editorHandle.current?.getMarkdown() ?? '');
+      const tabSkippedWysiwyg = currentTab.isStartPage || tabIsText || currentTabIsLarge;
+      const pending =
+        tabSkippedWysiwyg || currentTab.externalUpdatePending
+          ? null
+          : editorHandle.current?.getPendingMarkdown();
+      const md = pending ?? currentTab.sourceContent;
+      if (md !== currentTab.sourceContent) {
+        setSourceContent(md);
+        markDirty();
+      }
       const state = editorHandle.current?.getEditorState();
       const largeContent = isLargeMarkdownContent(md);
       if (state && !tabSkippedWysiwyg && !largeContent) {
@@ -764,7 +749,6 @@ function AppContent() {
       if (largeContent && !tabSkippedWysiwyg) {
         editorHandle.current?.clear();
       }
-      setSourceContent(md);
       const sourceState = editorStateCache.restore(tabId, 'source', md);
       if (sourceState) {
         sourceEditorHandle.current?.setEditorState(sourceState);
@@ -775,12 +759,10 @@ function AppContent() {
         });
       }
     } else {
-      const tab = useStore.getState().tabs.find((item) => item.id === tabId);
-      const tabIsText = !!tab && resolveDocumentKind(tabDocumentPath(tab)) === 'text';
-      const md = sourceEditorHandle.current?.getValue() ?? tab?.sourceContent ?? '';
+      // 源码编辑已同步到标签，直接用标签正文保留只浏览时的原始换行。
+      const md = currentTab.sourceContent;
       const state = sourceEditorHandle.current?.getEditorState();
       if (state) editorStateCache.capture(tabId, 'source', md, state);
-      setSourceContent(md);
       if (!tabIsText && isLargeMarkdownContent(md)) {
         // 超过 1 MB 的文档切回所见即所得时走分块只读预览，并清空可能残留的旧 Milkdown 状态。
         editorHandle.current?.clear();
@@ -825,6 +807,7 @@ function AppContent() {
     });
     displayedModeRef.current = viewMode;
   }, [
+    markDirty,
     setSourceContent,
     updateTab,
     updateOutline,
