@@ -139,10 +139,6 @@ InkMark 是一个面向本地 `.md` 文件的所见即所得 Markdown 桌面编�
 - 修改主题、Markdown 正文样式或窗口标题栏颜色前，先读 [`docs/theme-architecture.md`](docs/theme-architecture.md)，遵守外壳主题与内容主题分层以及原生标题栏同步点。
 - 修改解析、序列化等 Markdown 核心链路时，按风险选取 [`docs/markdown-compatibility.md`](docs/markdown-compatibility.md) 中直接相关的场景验证；只有编辑器内核升级、核心链路大范围调整或兼容性缺陷专项修复才执行完整回归。
 
-### 并行协作
-
-- 工作区经常存在并行改动。并行任务中，边界明确且可独立验收的实现、文档整理和机械验证默认交给 `luna_worker`；代码审查、架构设计、复杂状态与高风险判断由默认代理或主代理负责。主代理负责最终审查、整合与验收。
-
 ### 代码风格与测试
 
 - `tsconfig.node.json` 与 `tsconfig.web.json` 均开启 TypeScript `strict` 模式，避免使用 `any` 和未检查的类型断言。
