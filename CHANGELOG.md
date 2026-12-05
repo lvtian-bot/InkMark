@@ -2,6 +2,11 @@
 
 所有显著变更都记录在本文件中，格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## 0.3.3（2026-12-05）
+### ⚙️ 工程维护
+- 升级应用依赖与构建工具
+
+**完整对比**: [v0.3.2...v0.3.3](https://github.com/lvtian-bot/InkMark/compare/v0.3.2...v0.3.3)
 ## 0.3.2（2026-12-03）
 ### ⚙️ 工程维护
 - 移除项目内的 Matt Pocock 技能集
