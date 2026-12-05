@@ -75,6 +75,43 @@ afterEach(async () => {
 });
 
 describe('所见即所得格式切换', () => {
+  it('按下待办复选框由控件处理，点击后在 Markdown 中双向切换', async () => {
+    activeEditor = await createEditor('- [ ] 待办\n  - [x] 子项\n- [ ] 相邻项');
+    const { view, serialize } = activeEditor;
+    const firstCheckbox = () => view.dom.querySelector<HTMLElement>('.task-checkbox')!;
+    const box = firstCheckbox();
+    placeSelection(view, '相邻项');
+    expect(firstCheckbox()).toBe(box);
+
+    const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    box.dispatchEvent(mouseDown);
+    expect(mouseDown.defaultPrevented).toBe(true);
+    box.click();
+    expect(firstCheckbox().getAttribute('aria-checked')).toBe('true');
+    expect(serialize(view.state.doc)).toBe('* [x] 待办\n  * [x] 子项\n* [ ] 相邻项\n');
+
+    firstCheckbox().click();
+    expect(firstCheckbox().getAttribute('aria-checked')).toBe('false');
+    expect(serialize(view.state.doc)).toBe('* [ ] 待办\n  * [x] 子项\n* [ ] 相邻项\n');
+  });
+
+  it('编辑前文后，嵌套待办使用当前文档位置且遵守只读状态', async () => {
+    activeEditor = await createEditor('前文\n\n- [ ] 父项\n  - [x] 子项\n- [ ] 相邻项');
+    const { view, serialize } = activeEditor;
+    const nestedCheckbox = () => view.dom.querySelectorAll<HTMLElement>('.task-checkbox')[1];
+    const box = nestedCheckbox();
+    view.dispatch(view.state.tr.insertText('新', 1));
+    expect(nestedCheckbox()).toBe(box);
+
+    view.setProps({ editable: () => false });
+    box.click();
+    expect(serialize(view.state.doc)).toBe('新前文\n\n* [ ] 父项\n  * [x] 子项\n* [ ] 相邻项\n');
+
+    view.setProps({ editable: () => true });
+    box.click();
+    expect(serialize(view.state.doc)).toBe('新前文\n\n* [ ] 父项\n  * [ ] 子项\n* [ ] 相邻项\n');
+  });
+
   it('选中的多个段落可以批量切换无序列表，并再次还原', async () => {
     activeEditor = await createEditor('甲\n\n乙\n\n丙');
     placeSelection(activeEditor.view, '甲', '乙');
