@@ -445,6 +445,10 @@ describe('外部文件更新', () => {
       editorHandle.current = {
         getMarkdown: () => pendingLocal,
         getPendingMarkdown: () => pendingLocal,
+        flushPendingChanges: () => {
+          const state = useStore.getState();
+          state.updateTab(state.activeTabId, { sourceContent: pendingLocal, isDirty: true });
+        },
         getSelectedMarkdown: () => '',
         setMarkdown: noop,
         clear: noop,

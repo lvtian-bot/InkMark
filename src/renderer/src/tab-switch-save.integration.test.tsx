@@ -28,6 +28,7 @@ afterEach(async () => {
   useStore.setState(initialStore);
   document.body.replaceChildren();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function openTabs(autoSave = false) {
@@ -82,9 +83,7 @@ it('刚输入就切换标签，返回关闭时提示保存并写入最新正文'
   await act(async () => {
     switchTab();
   });
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>(`[title="${path}"] .tab-close`)!.click(),
-  );
+  await closeOriginalTab();
   const dialog = document.querySelector('[role="alertdialog"]');
   expect(dialog?.textContent).toContain('未保存的更改');
   const saveButton = Array.from(dialog!.querySelectorAll('button')).find(
@@ -112,4 +111,81 @@ it('未编辑就切走不会改写原始 Markdown 或触发自动保存', async 
   });
   expect(tab()).toMatchObject({ sourceContent: original, isDirty: false });
   expect(saveFile).not.toHaveBeenCalled();
+});
+
+function saveWithShortcut() {
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
+}
+
+async function closeOriginalTab() {
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>(`[title="${path}"] .tab-close`)!.click(),
+  );
+}
+
+it('刚输入就保存，延迟通知后仍为已保存，关闭时直接退出', async () => {
+  const { editor, tab, saveFile } = await openTabs(true);
+  vi.useFakeTimers();
+  await act(async () => {
+    editor.insertText('已保存');
+    saveWithShortcut();
+  });
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('已保存'), path, 1);
+  expect(tab()?.isDirty).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(350);
+  });
+  expect(tab()?.isDirty).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3500);
+  });
+  expect(saveFile).toHaveBeenCalledTimes(1);
+  await closeOriginalTab();
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(tab()).toBeUndefined();
+});
+
+it.each(['继续输入', '立即撤销'])('刚输入就保存后%s，关闭时保护后续改动', async (action) => {
+  const { editor, tab, saveFile } = await openTabs();
+  vi.useFakeTimers();
+  await act(async () => {
+    editor.insertText('第一次修改');
+    saveWithShortcut();
+  });
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('第一次修改'), path, 1);
+  await act(async () => {
+    if (action === '继续输入') editor.insertText('后续输入');
+    else editor.undo();
+    await vi.advanceTimersByTimeAsync(350);
+  });
+  expect(tab()?.sourceContent).toBe(editor.getMarkdown());
+  expect(tab()?.isDirty).toBe(true);
+  await closeOriginalTab();
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('未保存的更改');
+  expect(saveFile).toHaveBeenCalledTimes(1);
+});
+
+it('保存等待写盘时继续输入，旧保存成功后仍保留新输入的未保存状态', async () => {
+  const { editor, tab, saveFile } = await openTabs();
+  const writing = Promise.withResolvers<Awaited<ReturnType<InkMarkAPI['saveFile']>>>();
+  saveFile.mockReturnValueOnce(writing.promise);
+  vi.useFakeTimers();
+  await act(async () => {
+    editor.insertText('先保存');
+    saveWithShortcut();
+    editor.insertText('后续文字');
+    await vi.advanceTimersByTimeAsync(350);
+  });
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(
+    expect.not.stringContaining('后续文字'),
+    path,
+    1,
+  );
+  await act(async () => writing.resolve({ status: 'ok', mtime: 2 }));
+  expect(tab()).toMatchObject({
+    sourceContent: expect.stringContaining('后续文字'),
+    isDirty: true,
+  });
+  await closeOriginalTab();
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('未保存的更改');
 });

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
+import type { Ctx } from '@milkdown/kit/ctx';
 import { useEditor, useInstance, Milkdown } from '@milkdown/react';
 import {
   Editor as MilkdownEditor,
@@ -104,7 +111,7 @@ export function replaceMarkdownUndoable(editor: MilkdownEditor, markdown: string
 const GITHUB_LINK_ID = 'inkmark-github-theme';
 
 interface EditorProps {
-  onDocChange: (doc: unknown) => void;
+  onDocChange: (doc: unknown, markdown: string) => void;
   onDocInit: (doc: unknown) => void;
   /** 点击文档内链接时回调（href 为链接的原始地址）。 */
   onFollowLink: (href: string) => void;
@@ -138,6 +145,15 @@ export function Editor({ onDocChange, onDocInit, onFollowLink }: EditorProps) {
   }, [onDocChange, onDocInit, onFollowLink]);
   const armedRef = useRef(false);
   const syncedDocRef = useRef<ProseNode | null>(null);
+  const reportDocChange = useCallback((ctx: Ctx, doc: ProseNode) => {
+    const state = useStore.getState();
+    if (!armedRef.current || selectViewMode(state) !== 'wysiwyg' || selectIsReadOnly(state)) return;
+    // 立即保存和延迟通知共用已同步正文；切换标签后的旧通知不得覆盖当前正文。
+    if (!doc.eq(ctx.get(editorViewCtx).state.doc) || syncedDocRef.current?.eq(doc)) return;
+    const markdown = ctx.get(serializerCtx)(doc);
+    syncedDocRef.current = doc;
+    onDocChangeRef.current(doc, markdown);
+  }, []);
   const contentTheme = useStore(selectContentTheme);
   const theme = useStore(selectAppTheme);
   const isReadOnly = useStore(selectIsReadOnly);
@@ -373,100 +389,90 @@ export function Editor({ onDocChange, onDocInit, onFollowLink }: EditorProps) {
     openContextMenu({ kind: 'text' }, event);
   };
 
-  useEditor((root) => {
-    return (
-      MilkdownEditor.make()
-        .config((ctx) => {
-          ctx.set(rootCtx, root);
-          ctx.set(defaultValueCtx, '');
-          ctx.update(editorViewOptionsCtx, (prev) => ({
-            ...prev,
-            editable: () => !readOnlyRef.current,
-          }));
-          // 与默认的 handlers/encode 合并，不能覆盖，否则会丢掉 Milkdown 内置的序列化处理器。
-          ctx.update(remarkStringifyOptionsCtx, (options) => ({
-            ...options,
-            ...markdownStringifyOverrides,
-            // 注入自定义 list 处理器：按节点保留的 bullet 字符输出（见 plugins/list-marker）。
-            // 注入 html 处理器：丢弃 preserveEmptyLine 特性注入的 <br /> 空行占位，
-            // 避免空列表项等空段落保存成 `* <br />` 污染 Markdown 文本（见 markdown-stringify-options）。
-            // 注入 break 处理器：宽松换行模式下输出干净的 '\n'，严格换行模式下输出 '\\\n'。
-            handlers: {
-              ...options.handlers,
-              list: listMarkerHandler,
-              html: dropBrPlaceholderHandler,
-              break: breakHandler,
-            },
-          }));
-          // 允许在表格单元格内插入硬换行（格内换行以 <br> 落盘，见 plugins/table-cell-breaks）。
-          // Milkdown 默认把 table 与 code_block 都列入硬换行禁插名单，这里只放开表格；
-          // 代码块内仍禁止。
-          ctx.update(hardbreakFilterNodes.key, (nodes) => nodes.filter((name) => name !== 'table'));
-        })
-        .use((ctx) => {
-          // theme-nord 把 nord 的类型声明为 (ctx) => void，与 MilkdownPlugin
-          // 期望的返回值不匹配，这里包一层使其符合插件类型
-          nord(ctx);
-          return () => {};
-        })
-        // 单元格内 <br> 的解析插件必须先于 commonmark：remark 变换按注册顺序执行，
-        // 要赶在 preserve-empty-line 删除 <br> 之前抢救（见 plugins/table-cell-breaks）。
-        .use(cellBrRemark)
-        .use(commonmark)
-        .use(gfm)
-        .use(frontmatter)
-        .use(taskList)
-        .use(toggleBulletListCommand)
-        .use(toggleOrderedListCommand)
-        .use(toggleHeadingCommand)
-        .use(listKeymap)
-        .use(listMarker)
-        .use(breaks)
-        // 覆盖 commonmark 的 hardbreak 序列化：单元格内换行输出 <br>（upsertById
-        // 按 id 替换同名 schema 条目，因此必须在 commonmark 之后注册）。
-        .use(cellAwareHardbreak)
-        .use(tableEnterKeymap)
-        .use(tableCopyPlugin)
-        .use(linkGesture)
-        .use(history)
-        .use(fastSerializer)
-        .use(
-          createDocChangeListener((ctx, doc) => {
-            if (
-              !armedRef.current ||
-              selectViewMode(useStore.getState()) !== 'wysiwyg' ||
-              selectIsReadOnly(useStore.getState())
-            )
-              return;
-            // 防抖 200ms 后上报。切换/加载后的旧事务不能反写当前正文，
-            // 已程序加载或上报过的正文也无需再次序列化。
-            const currentDoc = ctx.get(editorViewCtx).state.doc;
-            if (!doc.eq(currentDoc) || syncedDocRef.current?.eq(doc)) return;
-            syncedDocRef.current = doc;
-            onDocChangeRef.current(doc);
-          }),
-        )
-        .use(findReplacePlugin)
-        .use(findScopePlugin)
-        .use(block)
-        .use(clipboard)
-        .config((ctx) => {
-          ctx.set(uploadConfig.key, {
-            enableHtmlFileUploader: true,
-            uploadWidgetFactory: (pos, spec) => {
-              const widgetDOM = document.createElement('span');
-              widgetDOM.hidden = true;
-              widgetDOM.setAttribute('aria-hidden', 'true');
-              return Decoration.widget(pos, widgetDOM, spec);
-            },
-            uploader: storeLocalImages,
-          });
-        })
-        .use(upload)
-        .use(imageView(setPreviewImage))
-        .use(prism)
-    );
-  }, []);
+  useEditor(
+    (root) => {
+      return (
+        MilkdownEditor.make()
+          .config((ctx) => {
+            ctx.set(rootCtx, root);
+            ctx.set(defaultValueCtx, '');
+            ctx.update(editorViewOptionsCtx, (prev) => ({
+              ...prev,
+              editable: () => !readOnlyRef.current,
+            }));
+            // 与默认的 handlers/encode 合并，不能覆盖，否则会丢掉 Milkdown 内置的序列化处理器。
+            ctx.update(remarkStringifyOptionsCtx, (options) => ({
+              ...options,
+              ...markdownStringifyOverrides,
+              // 注入自定义 list 处理器：按节点保留的 bullet 字符输出（见 plugins/list-marker）。
+              // 注入 html 处理器：丢弃 preserveEmptyLine 特性注入的 <br /> 空行占位，
+              // 避免空列表项等空段落保存成 `* <br />` 污染 Markdown 文本（见 markdown-stringify-options）。
+              // 注入 break 处理器：宽松换行模式下输出干净的 '\n'，严格换行模式下输出 '\\\n'。
+              handlers: {
+                ...options.handlers,
+                list: listMarkerHandler,
+                html: dropBrPlaceholderHandler,
+                break: breakHandler,
+              },
+            }));
+            // 允许在表格单元格内插入硬换行（格内换行以 <br> 落盘，见 plugins/table-cell-breaks）。
+            // Milkdown 默认把 table 与 code_block 都列入硬换行禁插名单，这里只放开表格；
+            // 代码块内仍禁止。
+            ctx.update(hardbreakFilterNodes.key, (nodes) =>
+              nodes.filter((name) => name !== 'table'),
+            );
+          })
+          .use((ctx) => {
+            // theme-nord 把 nord 的类型声明为 (ctx) => void，与 MilkdownPlugin
+            // 期望的返回值不匹配，这里包一层使其符合插件类型
+            nord(ctx);
+            return () => {};
+          })
+          // 单元格内 <br> 的解析插件必须先于 commonmark：remark 变换按注册顺序执行，
+          // 要赶在 preserve-empty-line 删除 <br> 之前抢救（见 plugins/table-cell-breaks）。
+          .use(cellBrRemark)
+          .use(commonmark)
+          .use(gfm)
+          .use(frontmatter)
+          .use(taskList)
+          .use(toggleBulletListCommand)
+          .use(toggleOrderedListCommand)
+          .use(toggleHeadingCommand)
+          .use(listKeymap)
+          .use(listMarker)
+          .use(breaks)
+          // 覆盖 commonmark 的 hardbreak 序列化：单元格内换行输出 <br>（upsertById
+          // 按 id 替换同名 schema 条目，因此必须在 commonmark 之后注册）。
+          .use(cellAwareHardbreak)
+          .use(tableEnterKeymap)
+          .use(tableCopyPlugin)
+          .use(linkGesture)
+          .use(history)
+          .use(fastSerializer)
+          .use(createDocChangeListener(reportDocChange))
+          .use(findReplacePlugin)
+          .use(findScopePlugin)
+          .use(block)
+          .use(clipboard)
+          .config((ctx) => {
+            ctx.set(uploadConfig.key, {
+              enableHtmlFileUploader: true,
+              uploadWidgetFactory: (pos, spec) => {
+                const widgetDOM = document.createElement('span');
+                widgetDOM.hidden = true;
+                widgetDOM.setAttribute('aria-hidden', 'true');
+                return Decoration.widget(pos, widgetDOM, spec);
+              },
+              uploader: storeLocalImages,
+            });
+          })
+          .use(upload)
+          .use(imageView(setPreviewImage))
+          .use(prism)
+      );
+    },
+    [reportDocChange],
+  );
 
   // 不用 useEditor 返回的 get：它每次渲染都是新函数，放进下方 effect 依赖会导致
   // effect 每次渲染重跑，冷启动回填逻辑会用陈旧的 sourceContent 覆盖用户刚输入的内容。
@@ -519,6 +525,9 @@ export function Editor({ onDocChange, onDocInit, onFollowLink }: EditorProps) {
         // 查询本身不消费待同步状态；调用方确认同步前仍可再次取得正文。
         return ed.ctx.get(serializerCtx)(doc);
       },
+      flushPendingChanges: () => {
+        reportDocChange(ed.ctx, ed.ctx.get(editorViewCtx).state.doc);
+      },
       getSelectedMarkdown: () => {
         try {
           const view = ed.ctx.get(editorViewCtx);
@@ -560,8 +569,7 @@ export function Editor({ onDocChange, onDocInit, onFollowLink }: EditorProps) {
         try {
           replaceMarkdownUndoable(ed, md);
           const view = ed.ctx.get(editorViewCtx);
-          syncedDocRef.current = view.state.doc;
-          onDocChangeRef.current(view.state.doc);
+          reportDocChange(ed.ctx, view.state.doc);
           // 拖动来自大纲按钮，焦点已离开编辑器；交还焦点才能让撤销快捷键立即生效。
           view.focus();
         } catch (e) {
@@ -961,7 +969,7 @@ export function Editor({ onDocChange, onDocInit, onFollowLink }: EditorProps) {
       syncedDocRef.current = null;
       editorHandle.current = null;
     };
-  }, [loading, get]);
+  }, [loading, get, reportDocChange]);
 
   useEffect(() => {
     readOnlyRef.current = isReadOnly;

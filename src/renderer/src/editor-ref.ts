@@ -10,6 +10,8 @@ export interface EditorHandle {
   getMarkdown: () => string;
   /** 仅返回尚未上报的真实正文编辑；无待同步编辑时保留原始 Markdown。 */
   getPendingMarkdown: () => string | null;
+  /** 立即上报当前编辑，后续延迟通知以本次上报的正文为准。 */
+  flushPendingChanges: () => void;
   getSelectedMarkdown: () => string;
   setMarkdown: (md: string) => void;
   /** 清空隐藏所见即所得编辑器内容以释放大文档内存，不触发文档变更回调。 */
