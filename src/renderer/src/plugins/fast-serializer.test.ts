@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { threadCpuUsage } from 'node:process';
 import { describe, expect, it } from 'vitest';
 import {
   Editor,
@@ -95,17 +96,18 @@ describe('fastSerializer', () => {
     await ed.destroy();
   });
 
-  it('serializes 20,000 paragraphs in linear time (< 1000ms)', async () => {
+  it('serializes 20,000 paragraphs in less than 1 second of CPU time', async () => {
     const { ed, parser, fast } = await createPair();
     const manyParagraphs = '这是一段普通测试正文。\n\n'.repeat(20_000);
     const doc = parser(manyParagraphs);
 
-    const t0 = performance.now();
+    // 只测序列化所在工作线程的 CPU 时间，避免其他测试并行运行时抬高耗时。
+    const start = threadCpuUsage();
     const md = fast(doc);
-    const elapsed = performance.now() - t0;
+    const { user, system } = threadCpuUsage(start);
 
     expect(md.length).toBeGreaterThan(100_000);
-    expect(elapsed).toBeLessThan(1000);
+    expect(user + system).toBeLessThan(1_000_000);
     await ed.destroy();
   }, 15_000);
 });

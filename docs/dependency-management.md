@@ -17,6 +17,7 @@
 ### 2. 跨大版本升级（Major Upgrade）
 
 - **前置条件**：整条上下游工具链已正式支持（无 beta 依赖阻断，无 linter/编译器断裂）。
+- **版本配套**：TypeScript 以 `typescript-eslint` 声明支持的稳定版本为准；`@types/node` 的主版本与 CI 使用的 Node.js 及 Electron 内置的 Node.js 对齐。
 - **独立排期与分支**：跨大版本升级属于底层基础设施演进，必须拉取专门的升级分支单独推进，**严禁与日常业务功能或紧急 Bug 修复混在同一个发布包中**。
 - **针对性验证**：
   - 编辑器核心（Milkdown / React）：重点回归中文输入法、选区与表格交互、Markdown 解析与序列化。

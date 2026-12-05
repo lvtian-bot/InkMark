@@ -40,7 +40,7 @@ export interface FindReplaceController {
   open: (withReplace: boolean) => void;
   previous: () => void;
   query: string;
-  queryInputRef: RefObject<HTMLInputElement>;
+  queryInputRef: RefObject<HTMLInputElement | null>;
   regexError: boolean;
   replaceAll: () => void;
   replaceCurrent: () => void;
